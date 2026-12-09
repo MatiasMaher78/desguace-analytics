@@ -125,7 +125,8 @@ def notify(summary: dict) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Pipeline desguace-analytics")
     ap.add_argument("--source", choices=["sample", "remote"], default="sample")
-    ap.add_argument("--months", type=int, default=3, help="meses de bajas DNRPA a procesar")
+    ap.add_argument("--months", type=int, default=load_config()["ingesta"]["meses_dnrpa"],
+                    help="meses de bajas DNRPA a procesar (default: ingesta.meses_dnrpa en supuestos.yml)")
     ap.add_argument("--simulate-outage", action="store_true", help="recorta el último lote para disparar la alerta")
     ap.add_argument("--fail-on-volume-alert", action="store_true", help="cortar el pipeline ante una alerta de volumen")
     a = ap.parse_args()

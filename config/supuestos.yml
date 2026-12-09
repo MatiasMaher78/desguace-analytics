@@ -2,6 +2,11 @@
 # Todos los valores son estimaciones documentadas: cambialos acá y volvé a correr el pipeline.
 # Moneda: USD (el ARS con inflación alta distorsiona cualquier comparación entre meses).
 
+ingesta:
+  # Ventana de bajas DNRPA a procesar (meses más recientes). Si cruza de año, se descarga
+  # también el ZIP del año anterior. La muestra offline trae 3 meses: usa los que haya.
+  meses_dnrpa: 12
+
 desarmadero:
   id: DES-ER-001
   nombre: Desarmadero Litoral (ficticio)

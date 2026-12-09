@@ -7,10 +7,10 @@ takes official Argentine vehicle-deregistration data and tells the yard which pa
 dismantling, how much stock is sitting idle and which cars are worth buying, while automatically
 checking that the dismantling law is followed.
 
-**Key finding (real data):** in August–September 2026, **52.2%** of Argentina's car
-deregistrations went through legal parts recovery. In Entre Ríos it was **33.1%**
-(out of 148 deregistrations in total: small sample). Source: DNRPA, [datos.jus.gob.ar](https://datos.jus.gob.ar/dataset/bajas-de-autos).
-October is excluded because the published data looks incomplete.
+**Key finding (real data):** from November 2025 to September 2026, **53.6%** of Argentina's car
+deregistrations went through legal parts recovery. In Entre Ríos it was **36.9%**
+(out of 971 deregistrations in total). Source: DNRPA, [datos.jus.gob.ar](https://datos.jus.gob.ar/dataset/bajas-de-autos).
+October 2026 is excluded because the published data looks incomplete.
 
 ![% of deregistrations with parts recovery by province](docs/img/recupero_por_provincia_en.png)
 
@@ -144,14 +144,14 @@ erDiagram
 
 8. **USD, not ARS.** With high inflation, month-over-month comparisons in pesos are misleading, so all money is modelled in USD.
 
-## Sample results (remote run, DNRPA Aug–Oct 2026 · simulated operation: illustrative, not real figures)
+## Sample results (remote run, DNRPA Nov 2025–Oct 2026 · simulated operation: illustrative, not real figures)
 
 | Insight | Value |
 |---|---|
 | Most profitable parts per dismantled unit | Engine (semi-assembled), 4x4 transfer case, turbocharger |
-| Parts that lose money on average | 8 of the 29 parts dismantled (cheap, slow movers: dashboard, headliner, water pump…) |
-| Recovery multiple, vehicles 20+ years old | **1.9×** the purchase price, against **0.5×** for vehicles under 10 years (so far) |
-| Parts on the shelf for more than 60 days | ~43% of the current stock |
+| Parts that lose money on average | 3 of 30 (cheap, slow movers: headliner, dashboard, water pump) |
+| Recovery multiple, vehicles 20+ years old | **2.3×** the purchase price, against **0.8×** for vehicles under 10 years (so far) |
+| Parts on the shelf for more than 60 days | ~79% of the current stock |
 
 The engineering point is not these numbers, which come from my assumptions. It is that changing one assumption in `config/supuestos.yml` and re-running gives a new, fully tested answer in about 10 seconds.
 
@@ -180,6 +180,7 @@ desguace-analytics/
 - Replace estimated prices with a real used-parts price feed (with freshness checks: a price older than 7 days is not used).
 - Move `pipeline.py` to Prefect or Dagster once there is more than one source and a schedule.
 - Swap local Parquet for S3/GCS. The partition layout is already compatible.
+- Historical series 2018–2026 (the DNRPA publishes every year).
 
 ---
 

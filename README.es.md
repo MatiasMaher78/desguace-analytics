@@ -7,9 +7,9 @@ Este proyecto toma datos oficiales de bajas de autos en Argentina y le dice qué
 desmontar, cuánto stock está parado y qué autos conviene comprar, controlando automáticamente
 que se cumpla la ley de desarmaderos.
 
-**Dato clave (real):** en agosto–septiembre de 2026, el **52,2%** de las bajas de autos del país
-se hicieron con recuperación de piezas. En Entre Ríos fue el **33,1%** (sobre 148 bajas en total:
-muestra chica). Fuente: DNRPA, [datos.jus.gob.ar](https://datos.jus.gob.ar/dataset/bajas-de-autos). Octubre se excluye porque la publicación parece incompleta.
+**Dato clave (real):** entre noviembre de 2025 y septiembre de 2026, el **53,6%** de las bajas de autos
+del país se hicieron con recuperación de piezas. En Entre Ríos fue el **36,9%** (sobre 971 bajas en total).
+Fuente: DNRPA, [datos.jus.gob.ar](https://datos.jus.gob.ar/dataset/bajas-de-autos). Octubre de 2026 se excluye porque la publicación parece incompleta.
 
 ![% de bajas con recuperación de piezas por provincia](docs/img/recupero_por_provincia_es.png)
 
@@ -109,14 +109,14 @@ El resultado queda en `data/warehouse.duckdb`. Las cuatro preguntas de negocio e
 
 8. **USD, no ARS.** Con inflación alta, comparar en pesos mes contra mes engaña, así que todos los montos se modelan en dólares.
 
-## Resultados de ejemplo (corrida remota, DNRPA ago–oct 2026 · operación simulada: ilustrativos, no son datos reales)
+## Resultados de ejemplo (corrida remota, DNRPA nov 2025–oct 2026 · operación simulada: ilustrativos, no son datos reales)
 
 | Hallazgo | Valor |
 |---|---|
 | Piezas más rentables por unidad desmontada | Motor semiarmado, caja de transferencia 4x4, turbocompresor |
-| Piezas que en promedio pierden plata | 8 de las 29 piezas desmontadas (baratas y de baja rotación: tablero, tapizado de techo, bomba de agua…) |
-| Múltiplo de recupero, vehículos de más de 20 años | **1,9×** el precio de compra, contra **0,5×** en los de menos de 10 años (hasta ahora) |
-| Piezas con más de 60 días en estantería | ~43% del stock actual |
+| Piezas que en promedio pierden plata | 3 de 30 (baratas y de baja rotación: tapizado de techo, tablero, bomba de agua) |
+| Múltiplo de recupero, vehículos de más de 20 años | **2,3×** el precio de compra, contra **0,8×** en los de menos de 10 años (hasta ahora) |
+| Piezas con más de 60 días en estantería | ~79% del stock actual |
 
 El punto de ingeniería no son estos números, que salen de mis supuestos. Es que si cambiás un supuesto en `config/supuestos.yml` y volvés a correr, obtenés una respuesta nueva y testeada en unos 10 segundos.
 
@@ -125,6 +125,7 @@ El punto de ingeniería no son estos números, que salen de mis supuestos. Es qu
 - Reemplazar los precios estimados por una fuente real de precios de autopartes usadas, con control de frescura: un precio de 7 días o más no se usa.
 - Pasar `pipeline.py` a Prefect o Dagster cuando haya más de una fuente y una agenda de ejecución.
 - Cambiar Parquet local por S3/GCS. El esquema de particiones ya es compatible.
+- Serie histórica 2018–2026 (la DNRPA publica todos los años).
 
 ---
 
