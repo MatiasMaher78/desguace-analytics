@@ -1,0 +1,23 @@
+version: 2
+
+sources:
+  - name: raw
+    description: Data lake local (Parquet particionado estilo Hive) que escribe la capa de ingesta.
+    meta:
+      external_location: "read_parquet('{{ env_var('DESGUACE_DATA_DIR', '../data') }}/raw/{name}/*/*.parquet', hive_partitioning = true)"
+    tables:
+      - name: dnrpa_bajas
+        description: >
+          Bajas definitivas de automotores inscriptas en los Registros Seccionales (DNRPA,
+          datos.jus.gob.ar). Partición mensual `periodo`. Las columnas personales del titular
+          se descartan en la ingesta (minimización de datos).
+        loaded_at_field: "cast(tramite_fecha as timestamp)"
+        freshness:   # la DNRPA publica mensualmente
+          warn_after: {count: 45, period: day}
+          error_after: {count: 75, period: day}
+      - name: desarmadero_ingresos
+        description: Vehículos que ingresan al desarmadero con su Certificado de Baja y Desarme.
+      - name: desarmadero_desmontajes
+        description: Piezas recuperadas, cada una con su código identificatorio (Decreto 536/2025).
+      - name: desarmadero_ventas
+        description: Ventas de piezas. Por ley, la factura debe incluir el código de la pieza.

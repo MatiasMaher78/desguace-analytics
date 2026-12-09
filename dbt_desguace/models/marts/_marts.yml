@@ -1,0 +1,70 @@
+version: 2
+
+models:
+  - name: dim_vehiculo
+    description: Un registro por vehículo ingresado (clave = Certificado de Baja y Desarme).
+    columns:
+      - name: vehiculo_id
+        data_tests: [unique, not_null]
+      - name: vin
+        data_tests:
+          - vin_iso_3779:
+              arguments:
+                formato_column: vin_formato
+      - name: vin_digito_control_ok
+        description: Dígito de control (posición 9). Obligatorio solo en Norteamérica.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [true]
+              config:
+                severity: warn
+                where: "vin_formato = 'iso'"
+      - name: km_odometro
+        data_tests: [no_negativo]
+
+  - name: dim_autoparte
+    description: Listado básico de autopartes recuperables (Anexo, Decreto 536/2025).
+    columns:
+      - name: autoparte_id
+        data_tests: [unique, not_null]
+
+  - name: dim_fecha
+    columns:
+      - name: fecha
+        data_tests: [unique, not_null]
+
+  - name: fct_piezas_recuperadas
+    description: >
+      Accumulating snapshot. Grano: una pieza física recuperada (codigo_pieza).
+      Se completa con la venta; mientras tanto acumula días en stock.
+    columns:
+      - name: codigo_pieza
+        data_tests: [unique, not_null]
+      - name: vehiculo_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_vehiculo')
+                field: vehiculo_id
+      - name: autoparte_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_autoparte')
+                field: autoparte_id
+      - name: fecha_desmontaje
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_fecha')
+                field: fecha
+      - name: precio_venta_usd
+        data_tests: [no_negativo]
+      - name: estado_stock
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['vendida', 'en_stock']

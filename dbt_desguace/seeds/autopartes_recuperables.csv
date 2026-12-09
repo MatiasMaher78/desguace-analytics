@@ -1,0 +1,31 @@
+autoparte_id,nombre,restriccion_legal,categoria,criticidad,peso_kg,horas_desmontaje,precio_min_usd,precio_max_usd,max_por_vehiculo,aplica_a
+1,Alternador,,electrico,media,6.0,0.5,40,110,1,todos
+2,Bobina de encendido,,electrico,baja,0.5,0.2,10,35,1,todos
+3,Bomba de agua,,motor,baja,2.0,0.8,15,45,1,todos
+4,Bomba de nafta,,combustible,baja,1.0,0.6,20,60,1,todos
+5,Bomba inyectora,,combustible,alta,8.0,1.5,150,600,1,diesel
+6,Caja de transferencia (4x4),,transmision,alta,30.0,2.5,450,900,1,4x4
+7,Caja de velocidades,,transmision,alta,35.0,3.0,120,760,1,todos
+8,Capot,Sin la traba,carroceria,media,15.0,0.4,60,180,1,todos
+9,Carburador,,combustible,media,2.0,0.5,20,70,1,carburado
+10,Compresor de aire acondicionado,,climatizacion,media,7.0,1.0,80,250,1,con_aire
+11,Condensador,,climatizacion,baja,3.0,0.8,30,90,1,con_aire
+12,Aire acondicionado,,climatizacion,media,10.0,2.0,60,200,1,con_aire
+13,Electroventilador,,refrigeracion,baja,3.0,0.5,25,80,1,todos
+14,Grilla delantera,,carroceria,baja,2.0,0.3,15,60,1,todos
+15,Guardabarros delantero,Solo los fijados con tornillos,carroceria,media,4.0,0.5,30,100,2,todos
+16,Instrumental de tablero,,interior,baja,2.0,0.7,30,120,1,todos
+17,Intercooler,,motor,media,4.0,1.0,50,180,1,turbo
+18,Modulo de inyeccion,,electrico,alta,1.0,0.5,30,150,1,inyeccion
+19,Motor de arranque,,electrico,media,4.0,0.6,35,100,1,todos
+20,Motor semiarmado,No se permite despiezarlo,motor,alta,120.0,5.0,500,2500,1,todos
+21,Porton trasero,Sin cerradura y sin traba,carroceria,media,25.0,0.8,80,250,1,porton
+22,Puerta,Sin bisagras y sin cerraduras; no se permite con bisagras soldadas,carroceria,media,20.0,0.6,50,180,4,todos
+23,Radiador,,refrigeracion,baja,5.0,0.7,25,90,1,todos
+24,Radiador de aceite,,refrigeracion,baja,2.0,0.6,20,70,1,todos
+25,Tablero de instrumentos,,interior,baja,6.0,2.0,40,150,1,todos
+26,Tapa de baul,Sin cerradura y sin traba,carroceria,media,12.0,0.5,50,150,1,baul
+27,Tapizado de techo,,interior,baja,3.0,1.0,15,50,1,todos
+28,Tapizados de puertas,,interior,baja,1.5,0.4,10,35,4,todos
+29,Turbo compresor,,motor,alta,8.0,1.5,140,1200,1,turbo
+30,Volante de motor,,motor,media,10.0,1.5,40,120,1,todos

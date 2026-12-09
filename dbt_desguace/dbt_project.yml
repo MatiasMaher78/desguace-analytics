@@ -1,0 +1,40 @@
+name: desguace
+version: "1.0.0"
+config-version: 2
+profile: desguace
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+analysis-paths: ["analyses"]
+target-path: "target"
+clean-targets: ["target", "dbt_packages"]
+
+vars:
+  # Fecha de corte para medir antigüedad del stock (null = última fecha con eventos)
+  as_of_date: null
+
+models:
+  desguace:
+    staging:
+      +materialized: view
+      +schema: staging
+    marts:
+      +materialized: table
+      +schema: marts
+    kpis:
+      +materialized: table
+      +schema: kpis
+
+seeds:
+  desguace:
+    +schema: ref
+    autopartes_recuperables:
+      +column_types:
+        autoparte_id: integer
+        peso_kg: double
+        horas_desmontaje: double
+        precio_min_usd: double
+        precio_max_usd: double
+        max_por_vehiculo: integer

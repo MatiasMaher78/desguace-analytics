@@ -1,0 +1,7 @@
+desguace:
+  target: local
+  outputs:
+    local:
+      type: duckdb
+      path: "{{ env_var('DESGUACE_DATA_DIR', '../data') }}/warehouse.duckdb"
+      threads: 4

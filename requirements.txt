@@ -1,0 +1,7 @@
+# Versiones probadas (Windows / Python 3.13 local, Linux / Python 3.12 en CI)
+duckdb==2.0.1
+dbt-core==1.12.8
+dbt-duckdb==1.11.1
+pandas==3.1.2
+pyarrow==26.0.1
+pyyaml==6.0.4

@@ -1,0 +1,49 @@
+# Supuestos operativos del desarmadero simulado.
+# Todos los valores son estimaciones documentadas: cambialos acá y volvé a correr el pipeline.
+# Moneda: USD (el ARS con inflación alta distorsiona cualquier comparación entre meses).
+
+desarmadero:
+  id: DES-ER-001
+  nombre: Desarmadero Litoral (ficticio)
+  provincia: Entre Ríos
+  categoria_rudac: B            # desarmado de automotores dados de baja + destrucción de restos
+  vehiculos_por_dia_habil: 3     # ingresos promedio lunes a viernes
+  factor_sabado: 0.4             # los sábados se trabaja medio día
+  trabaja_domingo: false
+
+costos:
+  costo_hora_taller_usd: 9.0     # mano de obra + overhead por hora de desmontaje
+  # Precio de compra del vehículo dado de baja según antigüedad (USD)
+  compra_vehiculo_usd:
+    hasta_10_anios: [900, 2500]
+    de_11_a_20_anios: [400, 1200]
+    mas_de_20_anios: [150, 500]
+
+vehiculo:
+  km_por_anio: 13000             # uso promedio estimado
+  km_ruido_pct: 0.30             # dispersión +/- alrededor del promedio
+  anio_vin_iso: 1990             # antes de este año-modelo el simulador genera número de chasis legacy
+
+piezas:
+  # Ajuste de precio por estado de la pieza (A = como nueva, C = con detalles)
+  factor_estado: {A: 1.00, B: 0.75, C: 0.50}
+  prob_estado: {A: 0.35, B: 0.45, C: 0.20}
+  # Probabilidad de que una pieza aplicable al vehículo se desmonte (está sana y vale la pena)
+  prob_desmontar: 0.65
+  # Días promedio hasta la venta por criticidad comercial
+  dias_medios_venta: {alta: 18, media: 35, baja: 60}
+  prob_venta_en_ventana: {alta: 0.80, media: 0.60, baja: 0.40}
+  # Depreciación por antigüedad del vehículo: el precio cae hasta un piso
+  depreciacion_anual: 0.03
+  piso_depreciacion: 0.55
+
+calidad:
+  # Alerta de volumen: el lote del día no puede caer más de este % contra
+  # el promedio del mismo día de la semana de las últimas N semanas.
+  umbral_caida_volumen: 0.50
+  semanas_historia: 4
+  # Alerta de volumen DNRPA: el último mes, por tipo de trámite, contra el promedio de los
+  # meses anteriores. Más estricto que el diario: un mes recién publicado puede venir a medias.
+  umbral_caida_volumen_mensual: 0.30
+  # Fallas inyectadas a propósito en la simulación para demostrar la cuarentena
+  tasa_registros_defectuosos: 0.01

@@ -1,0 +1,26 @@
+# Datos generados (se reconstruyen con: python pipeline.py)
+data/raw/
+data/landing/
+data/quarantine/
+data/runs/
+data/*.duckdb
+data/*.duckdb.wal
+# La muestra sí se versiona: el repo corre sin internet
+!data/sample/
+
+# dbt
+dbt_desguace/target/
+dbt_desguace/dbt_packages/
+dbt_desguace/logs/
+logs/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+dbt_desguace/.user.yml
+
+# Tests
+.pytest_cache/

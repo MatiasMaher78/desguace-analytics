@@ -1,0 +1,53 @@
+version: 2
+
+models:
+  - name: stg_dnrpa__bajas
+    description: Bajas DNRPA tipadas y normalizadas, sin datos personales del titular.
+    columns:
+      - name: tipo_baja
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['recuperacion_piezas', 'destruccion_siniestro_envejecimiento', 'exportacion']
+      - name: tramite_fecha
+        data_tests: [not_null]
+
+  - name: stg_desarmadero__ingresos
+    columns:
+      - name: certificado_baja
+        data_tests: [unique, not_null]
+      - name: vin
+        description: VIN ISO 3779 o número de chasis legacy (autos anteriores al VIN de 17 caracteres).
+        data_tests:
+          - not_null
+          - vin_iso_3779:
+              arguments:
+                formato_column: vin_formato
+      - name: costo_compra_usd
+        data_tests: [no_negativo]
+
+  - name: stg_desarmadero__desmontajes
+    columns:
+      - name: codigo_pieza
+        description: Código identificatorio asignado por la DNRPA a cada pieza recuperable.
+        data_tests: [unique, not_null]
+      - name: estado
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['A', 'B', 'C']
+
+  - name: stg_desarmadero__ventas
+    columns:
+      - name: codigo_pieza
+        description: Toda factura de pieza usada debe llevar el código identificatorio.
+        data_tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_desarmadero__desmontajes')
+                field: codigo_pieza
+      - name: precio_venta_usd
+        data_tests: [not_null, no_negativo]

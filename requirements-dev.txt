@@ -1,0 +1,3 @@
+# Desarrollo: tests y gráficos del README (docs/make_charts.py)
+pytest==9.2.0
+matplotlib==3.11.2
