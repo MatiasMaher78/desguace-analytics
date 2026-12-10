@@ -5,7 +5,8 @@
 -- marcas_normalizacion. Las marcas raras que no se parecen a ninguna grande son reales
 -- (acoplados, autos de nicho, históricas) y no se listan.
 -- Excepción: carroceros de ómnibus (chasis + carrocería, p. ej. VOLKSWAGEN/MARCOPOLO)
--- son legítimos y se parecen a la marca del chasis.
+-- son legítimos y se parecen a la marca del chasis. Ídem las marcas históricas de IKA
+-- (Industrias Kaiser Argentina: JEEP IKA, IKA RENAULT).
 with conteo as (
     select marca, count(*) as bajas
     from {{ ref('stg_dnrpa__bajas') }}
@@ -14,7 +15,7 @@ with conteo as (
 raras as (
     select * from conteo
     where bajas < 5
-      and not regexp_matches(marca, 'MARCOPOLO|BUSSCAR|COMIL')
+      and not regexp_matches(marca, 'MARCOPOLO|BUSSCAR|COMIL|\bIKA\b')
 ),
 grandes as (
     select * from conteo where bajas >= 100
