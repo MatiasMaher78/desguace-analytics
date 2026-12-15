@@ -6,6 +6,10 @@ ingesta:
   # Ventana de bajas DNRPA a procesar (meses más recientes). Si cruza de año, se descarga
   # también el ZIP del año anterior. La muestra offline trae 3 meses: usa los que haya.
   meses_dnrpa: 12
+  # Solo con --periodo: cuántos meses anteriores al pedido se releen, porque la DNRPA completa
+  # los meses recién publicados después. El DAG programado usa este valor; un backfill o una
+  # corrida manual usan 0 (solo el período pedido), salvo que se pida otro en el conf.
+  periodos_relectura: 2
 
 desarmadero:
   id: DES-ER-001

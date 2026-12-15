@@ -3,6 +3,8 @@
     python pipeline.py                      # muestra local, sin internet
     python pipeline.py --source remote      # datos reales de la DNRPA
     python pipeline.py --simulate-outage    # demuestra la alerta de volumen
+    python pipeline.py --periodo 2026-09    # reprocesa solo ese período DNRPA (idempotente)
+    python pipeline.py --step dbt_build --run-id r1   # un paso suelto (lo usa el DAG de Airflow)
 
 Pasos: ingesta DNRPA -> simulación del desarmadero -> ingesta + contratos + cuarentena
        -> dbt build (modelos + tests) -> resumen de KPIs -> notificación.
@@ -12,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import urllib.request
@@ -108,10 +111,11 @@ def kpi_summary() -> dict:
     }
 
 
-def notify(summary: dict) -> None:
+def notify(summary: dict, out: Path | None = None) -> None:
     runs = DATA / "runs"
     runs.mkdir(parents=True, exist_ok=True)
-    out = runs / f"run_{datetime.now():%Y%m%d_%H%M%S}.json"
+    out = out or runs / f"run_{datetime.now():%Y%m%d_%H%M%S}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(summary, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
     log(logger, "resumen guardado", archivo=str(out.relative_to(ROOT)))
     webhook = os.getenv("DESGUACE_WEBHOOK_URL")  # Slack/Discord/n8n: opcional
@@ -122,34 +126,173 @@ def notify(summary: dict) -> None:
         urllib.request.urlopen(req, timeout=10)
 
 
-def main() -> int:
+# --- Pasos: la misma tabla la usan la corrida completa y --step (orquestadores) ---------------
+
+def _alertas(summary: dict) -> list:
+    return (summary.get("ingesta", {}).get("alertas_volumen", [])
+            + summary.get("dnrpa", {}).get("alertas_volumen", []))
+
+
+def paso_ingesta_dnrpa(a, summary: dict) -> None:
+    if a.periodo:
+        summary["dnrpa"] = step("ingesta_dnrpa", dnrpa.run_periodo, a.source, a.months, a.periodo, a.relectura)
+    else:
+        summary["dnrpa"] = step("ingesta_dnrpa", dnrpa.run, a.source, a.months)
+
+
+def paso_simulacion(a, summary: dict) -> None:
+    summary["simulacion"] = step("simulacion_desarmadero", simulate_desarmadero.run,
+                                 outage_last_day=a.simulate_outage)
+
+
+def paso_ingesta_desarmadero(a, summary: dict) -> None:
+    summary["ingesta"] = step("ingesta_desarmadero", desarmadero.run)
+    alertas = _alertas(summary)
+    if alertas and a.fail_on_volume_alert:
+        raise RuntimeError(f"Alerta de volumen: {alertas}")
+
+
+def paso_dbt_build(a, summary: dict) -> None:
+    summary["dbt"] = step("dbt_build", run_dbt, ["build"])
+    if a.source == "remote":  # con la muestra, la frescura no tiene sentido
+        try:
+            step("dbt_source_freshness", run_dbt, ["source", "freshness"])
+        except RuntimeError as exc:
+            log(logger, "fuente DNRPA desactualizada", level=30, detalle=str(exc))
+
+
+def paso_resumen_kpis(a, summary: dict) -> None:
+    summary["kpis"] = step("resumen_kpis", kpi_summary)
+
+
+# nombre del paso -> (función, clave del resultado en el resumen)
+PASOS = {
+    "ingesta_dnrpa": (paso_ingesta_dnrpa, "dnrpa"),
+    "simulacion_desarmadero": (paso_simulacion, "simulacion"),
+    "ingesta_desarmadero": (paso_ingesta_desarmadero, "ingesta"),
+    "dbt_build": (paso_dbt_build, "dbt"),
+    "resumen_kpis": (paso_resumen_kpis, "kpis"),
+}
+NOTIFICACION = "notificacion"
+
+
+def estado_final(summary: dict) -> str:
+    """OK / OK_CON_ALERTAS para una corrida que llegó al final sin excepciones."""
+    con_alertas = (_alertas(summary) or summary.get("dbt", {}).get("warn")
+                   or summary.get("dnrpa", {}).get("periodo_no_publicado"))
+    return "OK_CON_ALERTAS" if con_alertas else "OK"
+
+
+def run_id_seguro(run_id: str) -> str:
+    """Los run_id de Airflow traen ':' y '+', que no son válidos como nombre de carpeta en NTFS."""
+    limpio = re.sub(r"[^A-Za-z0-9_.-]", "_", run_id).strip("._")
+    if not limpio:
+        raise ValueError(f"run_id inválido: {run_id!r}")
+    return limpio
+
+
+def agregar_pasos(estados: dict[str, dict | None]) -> dict:
+    """Arma el resumen de una corrida por pasos a partir del estado que dejó cada paso.
+
+    `estados` va de nombre de paso -> contenido de su archivo (None si el paso no corrió).
+    """
+    summary: dict = {}
+    error = None
+    for nombre, (_, clave) in PASOS.items():
+        est = estados.get(nombre)
+        if est is None:
+            error = error or f"el paso {nombre} no corrió"
+            continue
+        summary.setdefault("inicio", est.get("inicio"))
+        summary.setdefault("source", est.get("source"))
+        if est.get("periodo"):
+            summary.setdefault("periodo", est["periodo"])
+        if est.get("ok"):
+            summary[clave] = est["resultado"]
+        else:
+            error = error or f"{nombre}: {est.get('error')}"
+    if error:
+        summary["estado"], summary["error"] = "FALLO", error
+    else:
+        summary["estado"] = estado_final(summary)
+    return summary
+
+
+def _leer_estado(path: Path) -> dict | None:
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+
+def run_step(a) -> int:
+    """Corre un solo paso. El estado entre pasos (procesos distintos) va a data/runs/<run_id>/."""
+    run_dir = DATA / "runs" / run_id_seguro(a.run_id)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    estados = {n: _leer_estado(run_dir / f"{n}.json") for n in PASOS}
+
+    if a.step == NOTIFICACION:
+        summary = agregar_pasos(estados)
+        summary["fin"] = datetime.now().isoformat(timespec="seconds")
+        notify(summary, out=run_dir / "resumen.json")
+        log(logger, "pipeline terminado", estado=summary["estado"], kpis=summary.get("kpis"))
+        return 1 if summary["estado"] == "FALLO" else 0
+
+    # resultados de los pasos previos que ya corrieron bien (p. ej. alertas de la ingesta DNRPA)
+    summary = {clave: estados[n]["resultado"] for n, (_, clave) in PASOS.items()
+               if estados.get(n) and estados[n].get("ok")}
+    fn, clave = PASOS[a.step]
+    estado = {"paso": a.step, "inicio": datetime.now().isoformat(timespec="seconds"),
+              "source": a.source, "periodo": a.periodo}
+    try:
+        fn(a, summary)
+        estado.update(ok=True, resultado=summary[clave])
+        code = 0
+    except Exception as exc:
+        estado.update(ok=False, error=f"{type(exc).__name__}: {exc}")
+        log(logger, "pipeline cortado", level=40, paso=a.step, motivo=estado["error"])
+        code = 1
+    estado["fin"] = datetime.now().isoformat(timespec="seconds")
+    (run_dir / f"{a.step}.json").write_text(
+        json.dumps(estado, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+    return code
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    cfg = load_config()
     ap = argparse.ArgumentParser(description="Pipeline desguace-analytics")
     ap.add_argument("--source", choices=["sample", "remote"], default="sample")
-    ap.add_argument("--months", type=int, default=load_config()["ingesta"]["meses_dnrpa"],
+    ap.add_argument("--months", type=int, default=cfg["ingesta"]["meses_dnrpa"],
                     help="meses de bajas DNRPA a procesar (default: ingesta.meses_dnrpa en supuestos.yml)")
     ap.add_argument("--simulate-outage", action="store_true", help="recorta el último lote para disparar la alerta")
     ap.add_argument("--fail-on-volume-alert", action="store_true", help="cortar el pipeline ante una alerta de volumen")
-    a = ap.parse_args()
+    ap.add_argument("--periodo", help="AAAA-MM: reprocesar solo ese período DNRPA (idempotente)")
+    ap.add_argument("--relectura", type=int,
+                    help="con --periodo: meses anteriores a releer (default: ingesta.periodos_relectura)")
+    ap.add_argument("--step", choices=[*PASOS, NOTIFICACION],
+                    help="correr un solo paso (para orquestadores); requiere --run-id")
+    ap.add_argument("--run-id", help="identificador de la corrida; el estado entre pasos va a data/runs/<run_id>/")
+    a = ap.parse_args(argv)
+    if a.periodo and not dnrpa.PERIODO_RE.match(a.periodo):
+        ap.error(f"--periodo debe ser AAAA-MM (recibido: {a.periodo})")
+    if a.relectura is not None and not a.periodo:
+        ap.error("--relectura solo tiene sentido con --periodo")
+    if a.relectura is not None and a.relectura < 0:
+        ap.error("--relectura no puede ser negativa")
+    if a.step and not a.run_id:
+        ap.error("--step requiere --run-id")
+    return a
+
+
+def main() -> int:
+    a = parse_args()
+    if a.step:
+        return run_step(a)
 
     summary: dict = {"inicio": datetime.now().isoformat(timespec="seconds"), "source": a.source}
+    if a.periodo:
+        summary["periodo"] = a.periodo
     try:
-        summary["dnrpa"] = step("ingesta_dnrpa", dnrpa.run, a.source, a.months)
-        summary["simulacion"] = step("simulacion_desarmadero", simulate_desarmadero.run,
-                                     outage_last_day=a.simulate_outage)
-        summary["ingesta"] = step("ingesta_desarmadero", desarmadero.run)
-
-        alertas = summary["ingesta"]["alertas_volumen"] + summary["dnrpa"]["alertas_volumen"]
-        if alertas and a.fail_on_volume_alert:
-            raise RuntimeError(f"Alerta de volumen: {alertas}")
-
-        summary["dbt"] = step("dbt_build", run_dbt, ["build"])
-        if a.source == "remote":  # con la muestra, la frescura no tiene sentido
-            try:
-                step("dbt_source_freshness", run_dbt, ["source", "freshness"])
-            except RuntimeError as exc:
-                log(logger, "fuente DNRPA desactualizada", level=30, detalle=str(exc))
-        summary["kpis"] = step("resumen_kpis", kpi_summary)
-        summary["estado"] = "OK_CON_ALERTAS" if alertas or summary["dbt"]["warn"] else "OK"
+        for fn, _ in PASOS.values():
+            fn(a, summary)
+        summary["estado"] = estado_final(summary)
         code = 0
     except Exception as exc:
         summary["estado"] = "FALLO"

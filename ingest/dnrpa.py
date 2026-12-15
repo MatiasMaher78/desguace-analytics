@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import shutil
 import urllib.error
 import urllib.request
@@ -16,7 +17,7 @@ from datetime import date
 import pandas as pd
 
 from common import QUARANTINE, RAW, SAMPLE, get_logger, load_config, log, write_partition
-from contracts import quarantine, validate_dnrpa
+from contracts import DNRPA_COLUMNAS, quarantine, validate_dnrpa
 
 logger = get_logger("ingest_dnrpa")
 
@@ -126,26 +127,142 @@ def run(source: str = "sample", months: int = 3, year: int | None = None) -> dic
         conteos[p] = len(part)
     q = quarantine(bad, "dnrpa_bajas", "periodo", "sin_periodo") if len(bad) else 0
 
-    # Alerta de volumen mensual por tipo de trámite (y total): un mes incompleto puede
-    # mantener el total y vaciar un subconjunto, p. ej. las bajas con recupero.
     umbral = load_config()["calidad"]["umbral_caida_volumen_mensual"]
-    alertas = []
-    if len(periodos) >= 3:
-        en_ventana = valid[valid["periodo"].isin(periodos)]
-        series = {"TOTAL": en_ventana.groupby("periodo").size()}
-        for tipo, g in en_ventana.groupby("tramite_tipo"):
-            series[tipo] = g.groupby("periodo").size()
-        for tipo, s in series.items():
-            s = s.reindex(periodos, fill_value=0)
-            prom, ultimo = s.iloc[:-1].mean(), int(s.iloc[-1])
-            if prom > 0 and ultimo < prom * (1 - umbral):
-                alerta = {"periodo": periodos[-1], "tramite_tipo": tipo, "registros": ultimo,
-                          "promedio": round(prom), "caida_pct": round(100 * (1 - ultimo / prom), 1)}
-                log(logger, "ALERTA de volumen DNRPA", level=30, **alerta)
-                alertas.append(alerta)
+    alertas = alertas_volumen_mensual(valid, periodos, umbral)
 
     log(logger, "particiones escritas", periodos=conteos, cuarentena=q)
     return {"periodos": conteos, "cuarentena": q, "alertas_volumen": alertas}
+
+
+def alertas_volumen_mensual(df: pd.DataFrame, periodos: list[str], umbral: float) -> list[dict]:
+    """Compara el ÚLTIMO período de `periodos` contra el promedio de los anteriores de la lista.
+
+    Por tipo de trámite (y total): un mes incompleto puede mantener el total y vaciar un
+    subconjunto, p. ej. las bajas con recupero. `df` necesita las columnas periodo y tramite_tipo.
+    """
+    alertas: list[dict] = []
+    if len(periodos) < 3:
+        return alertas
+    en_ventana = df[df["periodo"].isin(periodos)]
+    series = {"TOTAL": en_ventana.groupby("periodo").size()}
+    for tipo, g in en_ventana.groupby("tramite_tipo"):
+        series[tipo] = g.groupby("periodo").size()
+    for tipo, s in series.items():
+        s = s.reindex(periodos, fill_value=0)
+        prom, ultimo = s.iloc[:-1].mean(), int(s.iloc[-1])
+        if prom > 0 and ultimo < prom * (1 - umbral):
+            alerta = {"periodo": periodos[-1], "tramite_tipo": tipo, "registros": ultimo,
+                      "promedio": round(prom), "caida_pct": round(100 * (1 - ultimo / prom), 1)}
+            log(logger, "ALERTA de volumen DNRPA", level=30, **alerta)
+            alertas.append(alerta)
+    return alertas
+
+
+# --- Modo por período (reproceso puntual / orquestador) ---------------------------------------
+
+PERIODO_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+
+
+class PeriodoFueraDeVentana(ValueError):
+    """El período pedido quedaría fuera de la ventana de ingesta.meses_dnrpa."""
+
+
+def sumar_meses(periodo: str, n: int) -> str:
+    anio, mes = map(int, periodo.split("-"))
+    total = anio * 12 + (mes - 1) + n
+    return f"{total // 12:04d}-{total % 12 + 1:02d}"
+
+
+def _periodos_en_disco(raw_dir) -> list[str]:
+    return sorted(d.name.split("=", 1)[1] for d in raw_dir.glob("periodo=*"))
+
+
+def read_remote_periodos(periodos: list[str]) -> pd.DataFrame:
+    """Descarga los ZIP anuales que cubren `periodos`. Un año no publicado no corta la ingesta."""
+    frames = []
+    for anio in sorted({int(p[:4]) for p in periodos}):
+        try:
+            frames.append(_read_zip(anio))
+        except ZipNoPublicado as exc:
+            log(logger, "ZIP del año no publicado todavía", level=30, anio=anio, detalle=str(exc))
+    if not frames:
+        return pd.DataFrame(columns=DNRPA_COLUMNAS)
+    return pd.concat(frames, ignore_index=True)
+
+
+def run_periodo(source: str, months: int, periodo: str, relectura: int | None = None) -> dict:
+    """Reescribe SOLO la partición `periodo` y, si relectura > 0, las de los meses anteriores.
+
+    Ninguna otra partición se toca, salvo la poda de las que quedan fuera de la ventana de
+    `months` meses (la misma regla del modo por defecto).
+    """
+    if not PERIODO_RE.match(periodo):
+        raise ValueError(f"periodo inválido: {periodo!r} (se espera AAAA-MM)")
+    cfg = load_config()
+    if relectura is None:
+        relectura = cfg["ingesta"]["periodos_relectura"]
+    if relectura < 0:
+        raise ValueError("relectura no puede ser negativa")
+
+    raw_dir = RAW / "dnrpa_bajas"
+    en_disco = _periodos_en_disco(raw_dir)
+    ancla = max(en_disco + [periodo])
+    limite = sumar_meses(ancla, -(months - 1))
+    if periodo < limite:
+        raise PeriodoFueraDeVentana(
+            f"El período {periodo} queda fuera de la ventana de {months} meses ({limite} a {ancla}). "
+            "Para cargar historia, ampliá ingesta.meses_dnrpa en config/supuestos.yml.")
+    objetivos = [p for p in (sumar_meses(periodo, -k) for k in range(relectura, -1, -1)) if p >= limite]
+
+    df = read_sample() if source == "sample" else read_remote_periodos(objetivos)
+    log(logger, "leído", source=source, filas=len(df), periodo=periodo, relectura=relectura)
+    valid, bad = validate_dnrpa(df)
+    valid["periodo"] = pd.to_datetime(valid["tramite_fecha"]).dt.strftime("%Y-%m")
+
+    conteos_previos = {p: (len(pd.read_parquet(raw_dir / f"periodo={p}"))
+                           if (raw_dir / f"periodo={p}").exists() else None) for p in objetivos}
+    conteos, no_publicado = {}, False
+    for p in objetivos:
+        part = valid[valid["periodo"] == p].drop(columns=["periodo"])
+        if part.empty:
+            # Sin datos en la fuente: no se borra lo que haya en disco.
+            if p == periodo:
+                no_publicado = True
+                log(logger, "período objetivo sin datos en la fuente (¿no publicado?)", level=30, periodo=p)
+            else:
+                log(logger, "período de relectura sin datos en la fuente", periodo=p)
+            continue
+        write_partition(part, "dnrpa_bajas", "periodo", p, root=RAW)
+        conteos[p] = len(part)
+
+    # Cuarentena de este reproceso: registros rechazados de los períodos tocados o sin fecha legible.
+    fecha_bad = pd.to_datetime(bad["tramite_fecha"], errors="coerce").dt.strftime("%Y-%m")
+    bad = bad[fecha_bad.isin(objetivos) | fecha_bad.isna()]
+    shutil.rmtree(QUARANTINE / "dnrpa_bajas" / f"periodo={periodo}", ignore_errors=True)
+    q = quarantine(bad, "dnrpa_bajas", "periodo", periodo) if len(bad) else 0
+
+    # Poda de ventana, anclada en el período más nuevo que quedó en disco.
+    en_disco = _periodos_en_disco(raw_dir)
+    limite = sumar_meses(max(en_disco), -(months - 1)) if en_disco else limite
+    viejas = [p for p in en_disco if p < limite]
+    for p in viejas:
+        shutil.rmtree(raw_dir / f"periodo={p}")
+    if viejas:
+        log(logger, "particiones fuera de la ventana borradas", particiones=viejas)
+
+    # Alerta: el período objetivo contra los anteriores a él dentro de la ventana
+    # (nunca contra períodos posteriores que ya estén en disco).
+    alertas: list[dict] = []
+    if periodo in conteos:
+        serie = [p for p in _periodos_en_disco(raw_dir) if limite <= p <= periodo]
+        df_serie = pd.concat(
+            [pd.read_parquet(raw_dir / f"periodo={p}", columns=["tramite_tipo"]).assign(periodo=p)
+             for p in serie], ignore_index=True)
+        alertas = alertas_volumen_mensual(df_serie, serie, cfg["calidad"]["umbral_caida_volumen_mensual"])
+
+    log(logger, "particiones escritas", periodos=conteos, previos=conteos_previos, cuarentena=q)
+    return {"periodo_objetivo": periodo, "periodos": conteos, "conteos_previos": conteos_previos,
+            "periodo_no_publicado": no_publicado, "cuarentena": q, "alertas_volumen": alertas}
 
 
 if __name__ == "__main__":
@@ -154,5 +271,10 @@ if __name__ == "__main__":
     ap.add_argument("--source", choices=["sample", "remote"], default="sample")
     ap.add_argument("--months", type=int, default=3)
     ap.add_argument("--year", type=int)
+    ap.add_argument("--periodo", help="AAAA-MM: reprocesa solo ese período")
+    ap.add_argument("--relectura", type=int, help="meses anteriores a releer con --periodo")
     a = ap.parse_args()
-    print(run(a.source, a.months, a.year))
+    if a.periodo:
+        print(run_periodo(a.source, a.months, a.periodo, a.relectura))
+    else:
+        print(run(a.source, a.months, a.year))
