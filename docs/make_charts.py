@@ -6,9 +6,16 @@
 Genera en docs/img/ dos gráficos, en español e inglés:
   recupero_por_provincia_{es,en}.png  % de bajas con recupero de piezas (DNRPA), Entre Ríos resaltada
   margen_por_autoparte_{es,en}.png    ranking de margen esperado por pieza, color por recomendación
+
+Variante sin provincia resaltada (todas las barras del mismo color, con el promedio del país),
+para usar el gráfico fuera del contexto del desarmadero:
+    python docs/make_charts.py --neutral [--desde 2025-11 --hasta 2026-09]
+  recupero_por_provincia_neutral_{es,en}.png
+--desde/--hasta fijan el rango de períodos (AAAA-MM) para reproducir un corte publicado.
 """
 from __future__ import annotations
 
+import argparse
 from pathlib import Path
 
 import duckdb
@@ -93,21 +100,25 @@ def _titulos(fig, titulo, subtitulo):
     fig.text(0.01, 0.945, subtitulo, ha="left", va="top", fontsize=9, color=TINTA_2)
 
 
-def recupero_por_provincia(con, lang: str) -> Path:
+def recupero_por_provincia(con, lang: str, neutral: bool = False,
+                           desde: str | None = None, hasta: str | None = None) -> Path:
     t = TEXTOS[lang]
-    rows = con.execute("""
+    filtro = "not periodo_posiblemente_incompleto and periodo between ? and ?"
+    rango = [desde or "0000-00", hasta or "9999-99"]
+    rows = con.execute(f"""
         select coalesce(provincia, '-') as provincia, sum(bajas_total) as bajas,
                100.0 * sum(bajas_con_recuperacion) / sum(bajas_total) as pct
-        from kpis.kpi_mercado_bajas where not periodo_posiblemente_incompleto
-        group by 1 order by pct""").fetchall()
-    pais, periodos = con.execute("""
+        from kpis.kpi_mercado_bajas where {filtro}
+        group by 1 order by pct""", rango).fetchall()
+    pais, periodos = con.execute(f"""
         select 100.0 * sum(bajas_con_recuperacion) / sum(bajas_total),
                min(periodo) || ' – ' || max(periodo)
-        from kpis.kpi_mercado_bajas where not periodo_posiblemente_incompleto""").fetchone()
+        from kpis.kpi_mercado_bajas where {filtro}""", rango).fetchone()
+    destacada = None if neutral else PROVINCIA_DESTACADA
 
     nombres = {"Ciudad Autónoma de Buenos Aires": "CABA", "-": t["sin_prov"]}
     etiquetas = [f"{nombres.get(p, p)} ({_num(b, lang, 0)})" for p, b, _ in rows]
-    colores = [AZUL if p == PROVINCIA_DESTACADA else NEUTRO for p, _, _ in rows]
+    colores = [AZUL if neutral or p == destacada else NEUTRO for p, _, _ in rows]
 
     fig, ax = plt.subplots(figsize=(8, 7.6), dpi=150)
     fig.subplots_adjust(left=0.30, right=0.95, top=0.88, bottom=0.08)
@@ -115,7 +126,7 @@ def recupero_por_provincia(con, lang: str) -> Path:
     ax.barh(y, [r[2] for r in rows], height=0.72, color=colores)
     ax.set_yticks(list(y), etiquetas, fontsize=8.5)
     for i, (p, _, pct) in enumerate(rows):
-        if p == PROVINCIA_DESTACADA:
+        if p == destacada:
             ax.get_yticklabels()[i].set_color(TINTA)
             ax.get_yticklabels()[i].set_weight("bold")
             ax.text(pct + 0.8, i, f"{_num(pct, lang)}%", va="center", fontsize=9, weight="bold", color=TINTA)
@@ -128,7 +139,7 @@ def recupero_por_provincia(con, lang: str) -> Path:
     ax.set_xlabel(t["prov_x"], color=TINTA_2, fontsize=9)
     _estilo(ax)
     _titulos(fig, t["prov_titulo"], t["prov_sub"].format(periodos=periodos))
-    out = OUT / f"recupero_por_provincia_{lang}.png"
+    out = OUT / f"recupero_por_provincia{'_neutral' if neutral else ''}_{lang}.png"
     fig.savefig(out, facecolor="white")
     plt.close(fig)
     return out
@@ -167,14 +178,27 @@ def margen_por_autoparte(con, lang: str) -> Path:
     return out
 
 
-def main() -> None:
+def parse_args(argv=None) -> argparse.Namespace:
+    ap = argparse.ArgumentParser(description="Gráficos del README a partir de data/warehouse.duckdb")
+    ap.add_argument("--neutral", action="store_true",
+                    help="solo el gráfico de provincias, sin resaltar ninguna (sufijo _neutral)")
+    ap.add_argument("--desde", metavar="AAAA-MM", help="primer período del gráfico de provincias")
+    ap.add_argument("--hasta", metavar="AAAA-MM", help="último período del gráfico de provincias")
+    return ap.parse_args(argv)
+
+
+def main(argv=None) -> None:
+    args = parse_args(argv)
     OUT.mkdir(parents=True, exist_ok=True)
     plt.rcParams["font.family"] = ["Segoe UI", "DejaVu Sans", "sans-serif"]
     con = duckdb.connect(str(ROOT / "data" / "warehouse.duckdb"), read_only=True)
     try:
         for lang in TEXTOS:
-            for fn in (recupero_por_provincia, margen_por_autoparte):
-                print("generado:", fn(con, lang).relative_to(ROOT))
+            out = [recupero_por_provincia(con, lang, args.neutral, args.desde, args.hasta)]
+            if not args.neutral:
+                out.append(margen_por_autoparte(con, lang))
+            for o in out:
+                print("generado:", o.relative_to(ROOT))
     finally:
         con.close()
 
