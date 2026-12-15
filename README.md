@@ -8,11 +8,10 @@ dismantling, how much stock is sitting idle and which cars are worth buying, whi
 checking that the dismantling law is followed.
 
 **Key finding (real data, snapshot as of Dec 9, 2026):** from November 2025 to September 2026, **53.6%** of Argentina's car
-deregistrations went through legal parts recovery. In Entre Ríos it was **36.9%**
-(out of 971 deregistrations in total). Source: DNRPA, [datos.jus.gob.ar](https://datos.jus.gob.ar/dataset/bajas-de-autos).
+deregistrations went through legal parts recovery. Source: DNRPA, [datos.jus.gob.ar](https://datos.jus.gob.ar/dataset/bajas-de-autos).
 October 2026 is excluded because the published data looks incomplete.
 
-![% of deregistrations with parts recovery by province](docs/img/recupero_por_provincia_en.png)
+![% of deregistrations with parts recovery by province](docs/img/recupero_por_provincia_neutral_en.png)
 
 ![Expected margin per dismantled part](docs/img/margen_por_autoparte_en.png)
 

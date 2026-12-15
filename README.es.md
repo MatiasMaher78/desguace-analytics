@@ -8,10 +8,10 @@ desmontar, cuánto stock está parado y qué autos conviene comprar, controlando
 que se cumpla la ley de desarmaderos.
 
 **Dato clave (real, corte del 9-dic-2026):** entre noviembre de 2025 y septiembre de 2026, el **53,6%** de las bajas de autos
-del país se hicieron con recuperación de piezas. En Entre Ríos fue el **36,9%** (sobre 971 bajas en total).
+del país se hicieron con recuperación de piezas.
 Fuente: DNRPA, [datos.jus.gob.ar](https://datos.jus.gob.ar/dataset/bajas-de-autos). Octubre de 2026 se excluye porque la publicación parece incompleta.
 
-![% de bajas con recuperación de piezas por provincia](docs/img/recupero_por_provincia_es.png)
+![% de bajas con recuperación de piezas por provincia](docs/img/recupero_por_provincia_neutral_es.png)
 
 ![Margen esperado por pieza desmontada](docs/img/margen_por_autoparte_es.png)
 
