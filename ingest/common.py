@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shutil
 import sys
@@ -13,11 +14,13 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA = ROOT / "data"
+# Datos generados. DESGUACE_DATA_DIR permite sacarlos del repo (p. ej. a un volumen de Docker
+# con el repo montado en solo lectura); dbt lee la misma variable en profiles.yml y _sources.yml.
+DATA = Path(os.getenv("DESGUACE_DATA_DIR") or ROOT / "data")
 RAW = DATA / "raw"
 LANDING = DATA / "landing"          # JSON tal cual llega de la fuente
 QUARANTINE = DATA / "quarantine"
-SAMPLE = DATA / "sample"
+SAMPLE = ROOT / "data" / "sample"   # la muestra versionada siempre está en el repo
 CONFIG = ROOT / "config" / "supuestos.yml"
 DBT_DIR = ROOT / "dbt_desguace"
 

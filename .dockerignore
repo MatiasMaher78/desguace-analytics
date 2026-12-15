@@ -1,0 +1,4 @@
+# La imagen de airflow/Dockerfile solo necesita requirements.txt: el código y la muestra
+# se montan en solo lectura desde docker-compose, y data/ nunca entra a la imagen.
+*
+!requirements.txt

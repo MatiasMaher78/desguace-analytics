@@ -63,6 +63,15 @@ def test_un_solo_escritor(dag):
     assert dag.max_active_runs == 1
     assert dag.max_active_tasks == 1
     assert dag.catchup is False
+    # el pool cubre también las corridas de backfill, que no cuentan para max_active_runs
+    assert {t.pool for t in dag.tasks} == {"desguace_lake"}
+    assert all(t.pool_slots == 1 for t in dag.tasks)
+
+
+def test_prioridad_creciente_a_lo_largo_de_la_cadena(dag):
+    pesos = [dag.get_task(t).priority_weight for t in ORDEN]
+    assert pesos == sorted(pesos) and len(set(pesos)) == len(pesos)
+    assert {str(dag.get_task(t).weight_rule) for t in ORDEN} <= {"absolute", "WeightRule.ABSOLUTE"}
 
 
 def test_programacion_con_zona_horaria_explicita(dag):

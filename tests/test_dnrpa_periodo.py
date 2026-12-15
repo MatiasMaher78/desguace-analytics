@@ -150,6 +150,31 @@ def test_periodo_invalido(lake):
         dnrpa.run_periodo("sample", 12, "2026-13", relectura=0)
 
 
+# --- una sola fuente por lake -------------------------------------------------------------------
+
+def test_no_mezcla_sample_con_remote(lake, monkeypatch, plantilla):
+    cargar(PERIODOS, monkeypatch, plantilla)
+    assert (lake / dnrpa.MARCA_FUENTE).read_text(encoding="utf-8") == "sample"
+    antes = huellas(lake)
+    monkeypatch.setattr(dnrpa, "read_remote_periodos", lambda periodos: mes(plantilla, "2026-11"))
+    with pytest.raises(dnrpa.FuenteDistinta, match="sin --periodo"):
+        dnrpa.run_periodo("remote", 12, "2026-11", relectura=0)
+    assert huellas(lake) == antes
+
+
+def test_lake_sin_marca_de_fuente_no_se_mezcla(lake, monkeypatch, plantilla):
+    cargar(["2026-09", "2026-10"], monkeypatch, plantilla)
+    (lake / dnrpa.MARCA_FUENTE).unlink()  # lake de una versión anterior del pipeline
+    with pytest.raises(dnrpa.FuenteDistinta, match="desconocida"):
+        dnrpa.run_periodo("sample", 12, "2026-10", relectura=0)
+
+
+def test_la_marca_no_es_una_particion(lake, monkeypatch, plantilla):
+    cargar(["2026-09", "2026-10"], monkeypatch, plantilla)
+    # pyarrow (y el simulador) leen el directorio sin tropezar con la marca
+    assert len(pd.read_parquet(lake)) == 2 * len(plantilla)
+
+
 # --- alerta de volumen en modo por período ------------------------------------------------------
 
 def test_alerta_compara_el_objetivo_contra_los_periodos_anteriores(lake, monkeypatch, plantilla):

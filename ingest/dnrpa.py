@@ -125,6 +125,7 @@ def run(source: str = "sample", months: int = 3, year: int | None = None) -> dic
         part = valid[valid["periodo"] == p].drop(columns=["periodo"])
         write_partition(part, "dnrpa_bajas", "periodo", p)
         conteos[p] = len(part)
+    _marcar_fuente(raw_dir, source)  # la ventana entera quedó de esta fuente
     q = quarantine(bad, "dnrpa_bajas", "periodo", "sin_periodo") if len(bad) else 0
 
     umbral = load_config()["calidad"]["umbral_caida_volumen_mensual"]
@@ -167,6 +168,32 @@ class PeriodoFueraDeVentana(ValueError):
     """El período pedido quedaría fuera de la ventana de ingesta.meses_dnrpa."""
 
 
+class FuenteDistinta(ValueError):
+    """El lake tiene particiones de otra fuente (sample vs remote): mezclarlas daría KPIs falsos."""
+
+
+# Fuente de las particiones en disco. Empieza con "_": pyarrow y el glob de dbt la ignoran.
+MARCA_FUENTE = "_fuente.txt"
+
+
+def _marcar_fuente(raw_dir, source: str) -> None:
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    (raw_dir / MARCA_FUENTE).write_text(source, encoding="utf-8")
+
+
+def _verificar_fuente(raw_dir, source: str) -> None:
+    """El modo por período no toca las demás particiones: todas tienen que ser de la misma fuente."""
+    marca = raw_dir / MARCA_FUENTE
+    if not _periodos_en_disco(raw_dir):
+        return
+    actual = marca.read_text(encoding="utf-8").strip() if marca.exists() else "desconocida"
+    if actual != source:
+        raise FuenteDistinta(
+            f"Las particiones en {raw_dir} son de la fuente '{actual}' y se pidió '{source}'. "
+            f"Reprocesar un solo período mezclaría fuentes. Reconstruí la ventana completa con "
+            f"`python pipeline.py --source {source}` (sin --periodo) o usá otro DESGUACE_DATA_DIR.")
+
+
 def sumar_meses(periodo: str, n: int) -> str:
     anio, mes = map(int, periodo.split("-"))
     total = anio * 12 + (mes - 1) + n
@@ -205,6 +232,7 @@ def run_periodo(source: str, months: int, periodo: str, relectura: int | None = 
         raise ValueError("relectura no puede ser negativa")
 
     raw_dir = RAW / "dnrpa_bajas"
+    _verificar_fuente(raw_dir, source)
     en_disco = _periodos_en_disco(raw_dir)
     ancla = max(en_disco + [periodo])
     limite = sumar_meses(ancla, -(months - 1))
@@ -234,6 +262,8 @@ def run_periodo(source: str, months: int, periodo: str, relectura: int | None = 
             continue
         write_partition(part, "dnrpa_bajas", "periodo", p, root=RAW)
         conteos[p] = len(part)
+    if conteos:
+        _marcar_fuente(raw_dir, source)
 
     # Cuarentena de este reproceso: registros rechazados de los períodos tocados o sin fecha legible.
     fecha_bad = pd.to_datetime(bad["tramite_fecha"], errors="coerce").dt.strftime("%Y-%m")

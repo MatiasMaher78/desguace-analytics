@@ -1,0 +1,8 @@
+# Archivos que se leen dentro de contenedores Linux: siempre LF, aunque se clone en Windows
+# con core.autocrlf (un CRLF rompe el Dockerfile o mete \r en los valores del .env).
+Dockerfile      text eol=lf
+*.yaml          text eol=lf
+*.yml           text eol=lf
+*.sh            text eol=lf
+.env.example    text eol=lf
+.dockerignore   text eol=lf

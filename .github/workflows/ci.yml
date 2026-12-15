@@ -60,4 +60,5 @@ jobs:
         run: |
           export PATH="$GITHUB_WORKSPACE/.venv-airflow/bin:$PATH"
           airflow db migrate
+          airflow pools set desguace_lake 1 "single writer (lake + DuckDB)"
           python airflow/tests/e2e_check.py

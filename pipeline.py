@@ -117,7 +117,9 @@ def notify(summary: dict, out: Path | None = None) -> None:
     out = out or runs / f"run_{datetime.now():%Y%m%d_%H%M%S}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(summary, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
-    log(logger, "resumen guardado", archivo=str(out.relative_to(ROOT)))
+    # relativo al repo si se puede; con DESGUACE_DATA_DIR fuera del repo, la ruta absoluta
+    archivo = out.relative_to(ROOT) if out.is_relative_to(ROOT) else out
+    log(logger, "resumen guardado", archivo=str(archivo))
     webhook = os.getenv("DESGUACE_WEBHOOK_URL")  # Slack/Discord/n8n: opcional
     if webhook:
         text = f"desguace-analytics: {summary['estado']} | {json.dumps(summary.get('kpis', {}), ensure_ascii=False)}"

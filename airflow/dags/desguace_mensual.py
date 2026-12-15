@@ -25,6 +25,11 @@ CRON = "0 6 15 * *"  # día 15, 06:00 hora de Buenos Aires
 HOME = os.getenv("DESGUACE_HOME", str(Path(__file__).resolve().parents[2]))
 PYTHON = os.getenv("DESGUACE_PYTHON", "python")
 
+# Un solo escritor del lake (Parquet) y de warehouse.duckdb. max_active_runs=1 no alcanza: en
+# Airflow 3 las corridas de backfill no cuentan para ese límite y corrían junto a las programadas.
+# El pool (1 slot, lo crea airflow-init) serializa TODAS las tareas de este DAG, de cualquier corrida.
+POOL = "desguace_lake"
+
 # paso -> reintentos, espera, backoff exponencial, timeout. La descarga DNRPA es la que más falla.
 PASOS = {
     "ingesta_dnrpa": dict(retries=4, retry_delay=timedelta(minutes=10), retry_exponential_backoff=True,
@@ -102,6 +107,12 @@ with DAG(
     tags=["desguace", "dnrpa", "dbt"],
     doc_md=__doc__,
 ) as dag:
-    tareas = [BashOperator(task_id=paso, bash_command=comando(paso), **cfg) for paso, cfg in PASOS.items()]
+    # Prioridad absoluta creciente a lo largo de la cadena: cuando se libera el slot del pool, una
+    # corrida ya empezada le gana a la primera tarea de otra (menos intercalado entre corridas).
+    tareas = [
+        BashOperator(task_id=paso, bash_command=comando(paso), pool=POOL,
+                     priority_weight=i, weight_rule="absolute", **cfg)
+        for i, (paso, cfg) in enumerate(PASOS.items(), start=1)
+    ]
     for anterior, siguiente in zip(tareas, tareas[1:]):
         anterior >> siguiente

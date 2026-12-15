@@ -1,0 +1,164 @@
+# Airflow (opcional) para desguace-analytics.
+#
+# Derivado del docker-compose oficial de Airflow 3.4.1:
+#   https://airflow.apache.org/docs/apache-airflow/3.4.1/docker-compose.yaml
+# Cambios respecto del oficial:
+#   - LocalExecutor en lugar de CeleryExecutor: sin redis, airflow-worker ni flower.
+#     Sin airflow-triggerer (el DAG no usa operadores diferibles).
+#     Quedan: postgres, airflow-init, airflow-apiserver, airflow-scheduler, airflow-dag-processor.
+#   - Imagen propia (airflow/Dockerfile): Airflow + un venv aislado con requirements.txt.
+#   - El repo se monta en SOLO LECTURA en /opt/desguace. Los datos generados (raw, landing,
+#     warehouse.duckdb, target de dbt) van al volumen desguace-data (DESGUACE_DATA_DIR).
+#   - Sin credenciales por defecto: todo secreto sale de airflow/.env (ver .env.example);
+#     si falta, Compose corta con un mensaje en lugar de usar "airflow/airflow".
+#   - Sin ejemplos, sin config/ ni plugins/ montados, logs en un volumen.
+#
+# Uso (desde la raíz del repo):
+#   docker compose -f airflow/docker-compose.yaml up airflow-init
+#   docker compose -f airflow/docker-compose.yaml up -d
+#   UI: http://localhost:8080
+name: desguace-airflow
+
+x-airflow-common:
+  &airflow-common
+  build:
+    context: ..
+    dockerfile: airflow/Dockerfile
+  image: desguace-airflow:3.4.1
+  environment:
+    &airflow-common-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__AUTH_MANAGER: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg://airflow:${POSTGRES_PASSWORD:?definila en airflow/.env}@postgres/airflow
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:?definila en airflow/.env}
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?definila en airflow/.env}
+    AIRFLOW__API_AUTH__JWT_ISSUER: airflow
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: 'http://airflow-apiserver:8080/execution/'
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: 'true'
+    AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
+    AIRFLOW__CORE__DAGS_FOLDER: /opt/desguace/airflow/dags
+    AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: 'true'
+    # Proyecto: código en solo lectura, Python del venv aislado, datos en el volumen.
+    DESGUACE_HOME: /opt/desguace
+    DESGUACE_PYTHON: /opt/desguace-venv/bin/python
+    DESGUACE_DATA_DIR: /opt/desguace-data
+    DESGUACE_SOURCE: ${DESGUACE_SOURCE:-remote}
+    DESGUACE_WEBHOOK_URL: ${DESGUACE_WEBHOOK_URL:-}
+    # Nada intenta escribir dentro del repo montado en solo lectura.
+    DBT_TARGET_PATH: /opt/desguace-data/dbt/target
+    DBT_LOG_PATH: /opt/desguace-data/dbt/logs
+    DBT_SEND_ANONYMOUS_USAGE_STATS: 'false'
+    PYTHONDONTWRITEBYTECODE: '1'
+  volumes:
+    - ..:/opt/desguace:ro
+    - desguace-data:/opt/desguace-data
+    - airflow-logs:/opt/airflow/logs
+  user: "${AIRFLOW_UID:-50000}:0"
+  depends_on:
+    &airflow-common-depends-on
+    postgres:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?definila en airflow/.env}
+      POSTGRES_DB: airflow
+    volumes:
+      - postgres-db-volume:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 10s
+      retries: 5
+      start_period: 5s
+    restart: always
+
+  airflow-apiserver:
+    <<: *airflow-common
+    command: api-server
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/api/v2/monitor/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: always
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-scheduler:
+    <<: *airflow-common
+    command: scheduler
+    healthcheck:
+      test: ["CMD-SHELL", 'airflow jobs check --job-type SchedulerJob --hostname "$${HOSTNAME}"']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: always
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-dag-processor:
+    <<: *airflow-common
+    command: dag-processor
+    healthcheck:
+      test: ["CMD-SHELL", 'airflow jobs check --job-type DagProcessorJob --hostname "$${HOSTNAME}"']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: always
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-init:
+    <<: *airflow-common
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        mem_mb=$$(($$(getconf _PHYS_PAGES) * $$(getconf PAGE_SIZE) / 1048576))
+        if (( mem_mb < 3500 )); then
+          echo "AVISO: Docker tiene $${mem_mb} MB de memoria; Airflow pide al menos 4 GB."
+        fi
+        # Volúmenes con dueño AIRFLOW_UID: los datos del proyecto y los logs de Airflow.
+        mkdir -p /opt/desguace-data /opt/airflow/logs
+        chown -R "${AIRFLOW_UID:-50000}:0" /opt/desguace-data /opt/airflow/logs
+        /entrypoint airflow version
+        # Un solo escritor del lake y de warehouse.duckdb, también durante un backfill.
+        /entrypoint airflow pools set desguace_lake 1 "desguace-analytics: un solo escritor (lake + DuckDB)"
+    environment:
+      <<: *airflow-common-env
+      _AIRFLOW_DB_MIGRATE: 'true'
+      _AIRFLOW_WWW_USER_CREATE: 'true'
+      _AIRFLOW_WWW_USER_USERNAME: ${AIRFLOW_ADMIN_USER:?definilo en airflow/.env}
+      _AIRFLOW_WWW_USER_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:?definila en airflow/.env}
+    user: "0:0"
+
+  airflow-cli:
+    <<: *airflow-common
+    profiles:
+      - debug
+    environment:
+      <<: *airflow-common-env
+      CONNECTION_CHECK_MAX_COUNT: "0"
+    command:
+      - bash
+      - -c
+      - airflow
+
+volumes:
+  postgres-db-volume:
+  desguace-data:
+  airflow-logs:

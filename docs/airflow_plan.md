@@ -172,6 +172,14 @@ solo el período pedido, salvo que se pida otra cosa en el conf.
 7. El resultado agrega `conteos_previos` y `conteos` por período, para ver en el resumen
    cuántas filas sumó un mes al releerse.
 
+**Una sola fuente por lake** *(cambio de la fase 4)*. Como el modo por período no toca las
+otras particiones, alternar `sample` y `remote` sobre el mismo directorio de datos mezclaba
+fuentes. Pasó en la prueba en Docker: noviembre quedó con datos reales y agosto a octubre con
+la muestra. Ahora `raw/dnrpa_bajas/_fuente.txt` registra la fuente. El modo por período se
+niega a escribir si es otra (`FuenteDistinta`) y explica cómo reconstruir. El modo por defecto
+reconstruye la ventana entera y actualiza la marca. Ni pyarrow ni el glob de dbt leen archivos
+que empiezan con `_`.
+
 Para no duplicar código, el cálculo de la alerta de volumen mensual se extrae a una función
 pura, `alertas_volumen_mensual(df, periodos, umbral)`, que usan los dos modos. Compara el
 **último período de la lista** contra el promedio de los anteriores de esa misma lista. En el
@@ -235,8 +243,15 @@ La relectura es lo que corrige el dato. Se documenta en riesgos.
   la escritura de Parquet en `raw/`.
 - Cada tarea es un **proceso aparte** (BashOperator → `python pipeline.py --step`): cuando el
   proceso termina, la conexión se cierra seguro. `kpi_summary` ya cierra en `finally`.
-- No hace falta un pool de Airflow mientras haya un solo DAG que escriba. Si aparece otro, se
-  suma un pool `duckdb_writer` de 1 slot.
+- **Pool `desguace_lake` de 1 slot en todas las tareas** *(cambio de la fase 4)*. La prueba en
+  Docker mostró que en Airflow 3 **las corridas de backfill no cuentan para `max_active_runs`**:
+  un backfill corrió a la vez que la corrida programada, se intercalaron sus tareas y el
+  `dbt_build` del backfill chocó con el lock de DuckDB (`Could not set lock on file`). Todas
+  las tareas escriben en el lake (`raw/`, `landing/` o `warehouse.duckdb`), así que el pool las
+  serializa a todas, sea cual sea el tipo de corrida. Lo crea `airflow-init` y, en CI, el job
+  `dag`. Además, la prioridad es absoluta y crece a lo largo de la cadena: cuando se libera el
+  slot, una corrida ya empezada le gana a la primera tarea de otra. Con el pool, una corrida
+  manual y un backfill de 2 meses lanzados a la vez corrieron en serie y sin intercalarse.
 - **CLI y DAG no comparten el warehouse.** En Docker, los datos van a un volumen propio (ver
   punto 7). Correr `python pipeline.py` en Windows mientras el DAG corre no choca.
 
@@ -299,6 +314,11 @@ Sin la variable, todo queda igual que hoy. `run_dbt` ya hace `setdefault("DESGUA
 y `profiles.yml` y `_sources.yml` ya leen esa variable, así que dbt usa la misma ruta. Hay que
 ajustar `notify`, que hoy hace `out.relative_to(ROOT)` y fallaría si `DATA` queda fuera del repo:
 loguea la ruta relativa si se puede y la absoluta si no. También se revisa `docs/make_charts.py`.
+
+**Carga inicial** *(agregado en la fase 4)*. Con el volumen vacío, la primera corrida
+programada cargaría solo 3 meses (el pedido y 2 de relectura), no los 12 de la ventana. Por eso,
+antes de activar el DAG, se carga la ventana completa una vez con `pipeline.py` sin `--periodo`
+dentro del contenedor (ver README).
 
 Uso en Windows (Docker Desktop con WSL2, al menos 4 GB):
 
@@ -380,7 +400,9 @@ En `README.md` y `README.es.md`, después de Quickstart:
 | `ingest/common.py` | modificar (aditivo: `DESGUACE_DATA_DIR`, `SAMPLE` fijo en el repo) | 4 |
 | `pipeline.py` (`notify`) | ruta del log robusta a `DATA` fuera del repo | 4 |
 | `airflow/Dockerfile`, `airflow/docker-compose.yaml`, `airflow/.env.example` | crear | 4 |
-| `.gitattributes`, `.gitignore` | crear / sumar `airflow/logs/` | 4 |
+| `.gitattributes`, `.dockerignore` | crear (los logs de Airflow van a un volumen, así que no hace falta sumar nada a `.gitignore`) | 4 |
+| `ingest/dnrpa.py`, `tests/test_dnrpa_periodo.py` | marca de fuente (`_fuente.txt`, `FuenteDistinta`) | 4 |
+| `airflow/dags/desguace_mensual.py`, `airflow/tests/test_dag.py`, `.github/workflows/ci.yml` | pool `desguace_lake` | 4 |
 | `README.md`, `README.es.md` | sumar secciones | 5 |
 
 ### Fases y criterios de aceptación
@@ -443,3 +465,6 @@ comandos copiados de los READMEs funcionan tal cual.
 | Archivos de estado viejos en `data/runs/<run_id>/` al limpiar y re-ejecutar una corrida | Cada paso sobrescribe su archivo. Un paso que falla escribe `ok: false` y el estado da `FALLO` |
 | Airflow pide mínimo 4 GB y Docker Desktop puede tener menos | Compose reducido (LocalExecutor, sin redis, worker ni triggerer) y requisito explícito en el README |
 | Alguien corre `pipeline.py` sobre el mismo warehouse que el DAG | Directorios de datos separados por diseño |
+| Un backfill corre en paralelo con las corridas programadas (no cuenta para `max_active_runs`) | Pool `desguace_lake` de 1 slot en todas las tareas (visto y corregido en la fase 4) |
+| Lake con particiones de `sample` y `remote` mezcladas | Marca `_fuente.txt` y error `FuenteDistinta` en el modo por período |
+| Lake vacío: la primera corrida programada carga solo 3 meses | Carga inicial documentada con `pipeline.py` sin `--periodo` |
