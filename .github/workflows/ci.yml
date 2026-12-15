@@ -23,3 +23,41 @@ jobs:
         run: pytest -q tests
       - name: Pipeline on the offline sample (ingest + dbt build + tests)
         run: python pipeline.py
+
+  # Airflow DAG (optional orchestrator). No services: SQLite metadata DB and `airflow dags test`.
+  # Two isolated environments, as in Docker: Airflow with its official constraints, and the
+  # project's pinned requirements.txt. The DAG only calls the project's Python.
+  dag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      AIRFLOW_VERSION: "3.4.1"
+      AIRFLOW_HOME: ${{ github.workspace }}/.airflow-home
+      AIRFLOW__CORE__DAGS_FOLDER: ${{ github.workspace }}/airflow/dags
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      DESGUACE_HOME: ${{ github.workspace }}
+      DESGUACE_PYTHON: ${{ github.workspace }}/.venv-proyecto/bin/python
+      DESGUACE_SOURCE: sample
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Airflow environment (official constraints, without the project's dependencies)
+        run: |
+          python -m venv .venv-airflow
+          .venv-airflow/bin/pip install "apache-airflow==${AIRFLOW_VERSION}" pytest==9.2.0 \
+            --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-${AIRFLOW_VERSION}/constraints-3.12.txt"
+      - name: Project environment (requirements.txt)
+        run: |
+          python -m venv .venv-proyecto
+          .venv-proyecto/bin/pip install -r requirements.txt
+      - name: DAG tests (import, tasks, dependencies, retries, period mapping)
+        run: .venv-airflow/bin/python -m pytest -q airflow/tests
+      - name: DAG end to end on the offline sample (same KPIs as the CLI, idempotent, alert)
+        run: |
+          export PATH="$GITHUB_WORKSPACE/.venv-airflow/bin:$PATH"
+          airflow db migrate
+          python airflow/tests/e2e_check.py

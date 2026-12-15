@@ -19,6 +19,10 @@ __pycache__/
 *.pyc
 .venv/
 venv/
+# Entornos del job `dag` del CI (Airflow y proyecto aislados) y su metadata local
+.venv-airflow/
+.venv-proyecto/
+.airflow-home/
 .env
 dbt_desguace/.user.yml
 

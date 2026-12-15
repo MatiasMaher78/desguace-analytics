@@ -56,7 +56,7 @@ ingesta_dnrpa → simulacion_desarmadero → ingesta_desarmadero → dbt_build �
 | `ingesta_desarmadero` | 1 | 2 min | 15 min | Ídem |
 | `dbt_build` | 2 | 3 min | 30 min | Absorbe un lock transitorio de DuckDB |
 | `resumen_kpis` | 2 | 1 min | 5 min | Solo lee |
-| `notificacion` | 3 | 2 min | 5 min | El webhook es una llamada de red |
+| `notificacion` | **0** | n/a | 5 min | Sale con 1 cuando la corrida terminó en `FALLO`, para que el DAG quede en rojo. Reintentar eso solo repetiría el aviso por webhook (y en una corrida fallida llegarían 4 avisos). El resumen se escribe antes del webhook, así que una caída del webhook no pierde datos: la corrida queda en rojo y se ve en Airflow. *(Cambio de la fase 3: el plan original decía 3 reintentos.)* |
 
 Configuración del DAG:
 
@@ -439,7 +439,7 @@ comandos copiados de los READMEs funcionan tal cual.
 | El flag de incompletitud solo mira el último período (lógica de modelos, fuera de alcance) | Relectura de N períodos en cada corrida y reproceso manual. Se documenta |
 | Cambiar el dato de un mes mueve todos los KPIs simulados | Comportamiento esperado: se documenta. La garantía es "mismo raw → mismos KPIs" |
 | La refactorización de `main()` cambia sin querer logs o salidas | Línea de base de KPIs antes de la fase 2 y comparación en cada fase |
-| Si el webhook falla, falla `notificacion` | El resumen se escribe **antes** del webhook. `notificacion` tiene 3 reintentos |
+| Si el webhook falla, falla `notificacion` | El resumen se escribe **antes** del webhook. `notificacion` no reintenta (evita avisos duplicados): la corrida queda en rojo y se ve en Airflow |
 | Archivos de estado viejos en `data/runs/<run_id>/` al limpiar y re-ejecutar una corrida | Cada paso sobrescribe su archivo. Un paso que falla escribe `ok: false` y el estado da `FALLO` |
 | Airflow pide mínimo 4 GB y Docker Desktop puede tener menos | Compose reducido (LocalExecutor, sin redis, worker ni triggerer) y requisito explícito en el README |
 | Alguien corre `pipeline.py` sobre el mismo warehouse que el DAG | Directorios de datos separados por diseño |
