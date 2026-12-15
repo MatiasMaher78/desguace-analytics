@@ -41,6 +41,7 @@ TEXTOS = {
         "marg_titulo": "Margen esperado por pieza desmontada",
         "marg_sub": "Operación simulada con vehículos reales de la DNRPA · USD",
         "marg_x": "USD por pieza desmontada (tasa de venta × margen − costo de las que no se venden)",
+        "sin_ventas": "Sin ventas en el período: {piezas}",
         "rec": {"desmontar siempre": "Desmontar siempre",
                 "desmontar si el estado es A/B": "Desmontar si está en estado A/B",
                 "no conviene: a compactación": "No conviene: a compactación"},
@@ -54,6 +55,7 @@ TEXTOS = {
         "marg_titulo": "Expected margin per dismantled part",
         "marg_sub": "Simulated operation using real DNRPA vehicles · USD",
         "marg_x": "USD per dismantled part (sell-through × margin − cost of unsold units)",
+        "sin_ventas": "No sales in the period: {piezas}",
         "rec": {"desmontar siempre": "Always dismantle",
                 "desmontar si el estado es A/B": "Dismantle if condition A/B",
                 "no conviene: a compactación": "Not worth it: compactor"},
@@ -145,18 +147,29 @@ def recupero_por_provincia(con, lang: str, resaltar: str | None = None,
     return out
 
 
+def separar_sin_ventas(rows):
+    """Separa las piezas sin ventas en el período: su margen medio no existe (no hay piezas
+    vendidas de las que sacarlo), así que no entran en el ranking y van a la nota al pie.
+    rows: (nombre, margen_esperado, recomendacion, vendidas). Devuelve (ranking, nombres_sin_ventas)."""
+    ranking = [r[:3] for r in rows if r[3]]
+    sin_ventas = sorted(r[0] for r in rows if not r[3])
+    return ranking, sin_ventas
+
+
 def margen_por_autoparte(con, lang: str) -> Path:
     t = TEXTOS[lang]
-    rows = con.execute("""
-        select nombre, margen_esperado_por_pieza_usd, recomendacion
-        from kpis.kpi_rotacion_autopartes order by margen_esperado_por_pieza_usd""").fetchall()
+    rows, sin_ventas = separar_sin_ventas(con.execute("""
+        select nombre, margen_esperado_por_pieza_usd, recomendacion, vendidas
+        from kpis.kpi_rotacion_autopartes order by margen_esperado_por_pieza_usd""").fetchall())
+    traducir = (lambda n: PIEZAS_EN.get(n, n)) if lang == "en" else (lambda n: n)
 
     fig, ax = plt.subplots(figsize=(8, 8.4), dpi=150)
-    fig.subplots_adjust(left=0.30, right=0.95, top=0.86, bottom=0.08)
+    # con nota al pie se deja un poco más de margen abajo; sin nota, el layout de siempre
+    fig.subplots_adjust(left=0.30, right=0.95, top=0.86, bottom=0.11 if sin_ventas else 0.08)
     y = list(range(len(rows)))
     valores = [r[1] for r in rows]
     ax.barh(y, valores, height=0.72, color=[COLOR_REC[r[2]] for r in rows])
-    nombres = [PIEZAS_EN.get(r[0], r[0]) if lang == "en" else r[0] for r in rows]
+    nombres = [traducir(r[0]) for r in rows]
     ax.set_yticks(y, nombres, fontsize=8.5)
     tope = max(valores)
     for i, v in enumerate(valores):  # el valor en cada barra: es lo que se lee en un ranking
@@ -172,6 +185,9 @@ def margen_por_autoparte(con, lang: str) -> Path:
     fig.legend(handles, [t["rec"][k] for k in COLOR_REC], loc="upper left", bbox_to_anchor=(0.005, 0.925),
                ncol=3, frameon=False, fontsize=8.5, labelcolor=TINTA_2, handlelength=1, handleheight=1)
     _titulos(fig, t["marg_titulo"], t["marg_sub"])
+    if sin_ventas:
+        fig.text(0.01, 0.012, t["sin_ventas"].format(piezas=", ".join(traducir(n) for n in sin_ventas)),
+                 ha="left", va="bottom", fontsize=8, color=TINTA_2, wrap=True)
     out = OUT / f"margen_por_autoparte_{lang}.png"
     fig.savefig(out, facecolor="white")
     plt.close(fig)
